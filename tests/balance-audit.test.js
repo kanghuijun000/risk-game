@@ -486,7 +486,7 @@ test("같은 선택지 세트 안에서 보상 차이에 따라 기대값 목표
   const wideSpread = Math.abs(wide[1].balanceTargetEV - wide[0].balanceTargetEV);
 
   assert.ok(closeSpread > 0 && closeSpread < wideSpread);
-  assert.ok(wideSpread <= 0.8);
+  assert.ok(wideSpread <= 0.09 + 1e-10);
   const riskOnly = api.applyChoiceSetBalance([
     { id: "low-risk", effect: 10, penaltyType: "loss10", penaltyChance: 10 },
     { id: "high-risk", effect: 10, penaltyType: "totalLoss", penaltyChance: 10 }
@@ -495,6 +495,8 @@ test("같은 선택지 세트 안에서 보상 차이에 따라 기대값 목표
   for (const set of [close, wide, riskOnly]) {
     const average = set.reduce((sum, choice) => sum + api.getChoiceTargetEV(choice), 0) / set.length;
     assert.ok(Math.abs(average - api.TARGET_CHOICE_EV_PERCENT) < 1e-10);
+    assert.ok(set.every(choice => api.getChoiceTargetEV(choice) <= -0.005 + 1e-10),
+      "no selectable option may receive positive expected value");
   }
 });
 
@@ -522,4 +524,30 @@ test("생성된 선택지의 표시 패널티와 실제 판정은 세트별 목�
       }
     }
   }
+});
+
+test("메뉴 균형은 2개·3개 선택지 모두에서 개별 선택의 양의 기대값을 차단한다", () => {
+  const api = loadBalanceEngine(0x5eedcafe);
+  for (const stake of [1000, 5000, 10000, 100000, 1000000]) {
+    for (const count of [2, 3]) {
+      for (let i = 0; i < 500; i++) {
+        const choices = api.generateChoices(null, count, 0, stake, stake, 0);
+        assert.equal(choices.length, count);
+        const targets = choices.map(choice => api.getChoiceTargetEV(choice));
+        assert.ok(targets.every(value => value <= -0.005 + 1e-10),
+          `positive or zero target EV found at stake=${stake}, mode=${count}: ${targets.join(", ")}`);
+        const average = targets.reduce((sum, value) => sum + value, 0) / targets.length;
+        assert.ok(Math.abs(average - api.TARGET_CHOICE_EV_PERCENT) < 1e-8,
+          `menu average changed at stake=${stake}, mode=${count}: ${average}`);
+      }
+    }
+  }
+});
+
+test("저장된 양의 선택지 기대값도 복원 시 음의 상한으로 제한한다", () => {
+  const api = loadBalanceEngine(0xfaceb00c);
+  assert.equal(api.getChoiceTargetEV({ balanceTargetEV: 0.35 }), -0.005);
+  assert.equal(api.getChoiceTargetEV({ balanceTargetEV: 0.001 }), -0.005);
+  assert.equal(api.getChoiceTargetEV({ balanceTargetEV: -0.02 }), -0.02);
+  assert.equal(api.getChoiceTargetEV({}), api.TARGET_CHOICE_EV_PERCENT);
 });
