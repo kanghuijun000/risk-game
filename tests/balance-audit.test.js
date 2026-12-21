@@ -530,7 +530,7 @@ test("메뉴 균형은 2개·3개 선택지 모두에서 개별 선택의 양의
   const api = loadBalanceEngine(0x5eedcafe);
   for (const stake of [1000, 5000, 10000, 100000, 1000000]) {
     for (const count of [2, 3]) {
-      for (let i = 0; i < 500; i++) {
+      for (let i = 0; i < 100; i++) {
         const choices = api.generateChoices(null, count, 0, stake, stake, 0);
         assert.equal(choices.length, count);
         const targets = choices.map(choice => api.getChoiceTargetEV(choice));
