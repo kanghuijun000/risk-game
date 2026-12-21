@@ -445,7 +445,10 @@ function samePair(a, b) {
 const CASH_REWARD_REFERENCE_STAKE = 10000;
 const TARGET_CHOICE_EV_PERCENT = -0.05;
 
+// 어떤 선택 전략도 메뉴 안의 특정 선택지를 양의 기대값으로 만들지 않도록
+// 선택지별 목표 기대값에 작은 하우스 엣지를 남깁니다.
 const CHOICE_SET_EV_SPREAD_MAX = 0.4;
+const CHOICE_SET_EV_MAX = -0.005;
 const CHOICE_SET_EV_SPREAD_SCALE = 12;
 
 function getChoiceTargetEV(choice) {
@@ -453,7 +456,7 @@ function getChoiceTargetEV(choice) {
   return Number.isFinite(target)
     ? Math.max(
         TARGET_CHOICE_EV_PERCENT - CHOICE_SET_EV_SPREAD_MAX,
-        Math.min(TARGET_CHOICE_EV_PERCENT + CHOICE_SET_EV_SPREAD_MAX, target)
+        Math.min(CHOICE_SET_EV_MAX, target)
       )
     : TARGET_CHOICE_EV_PERCENT;
 }
@@ -469,8 +472,9 @@ function getChoiceGrossRewardPercent(choice, currentMoney = null) {
   return Math.max(0, Number(choice.effect) || 0);
 }
 
-// 같은 메뉴 안에서 보상 규모가 큰 선택지에 아주 조금 더 높은 기대값을 배분합니다.
-// 차이가 작으면 조정도 작아지고, 메뉴 평균 기대값은 기존 목표를 유지합니다.
+// 위험·보상 차이에 따라 선택지별 기대값을 조금 차등화하되,
+// 가장 유리한 선택지도 반드시 음의 기대값을 유지합니다.
+// 메뉴 내 조정 대상 선택지들의 평균 기대값은 기존 목표(-0.05%) 그대로입니다.
 function applyChoiceSetBalance(choices, currentMoney = null, choiceCount = 2) {
   const cloned = (choices || []).map(choice => ({ ...choice }));
   const adjustable = cloned
@@ -501,9 +505,18 @@ function applyChoiceSetBalance(choices, currentMoney = null, choiceCount = 2) {
   const mean = strengths.reduce((sum, value) => sum + value, 0) / strengths.length;
   const centered = strengths.map(value => value - mean);
   const maxDeviation = Math.max(...centered.map(Math.abs));
+  const maxPositiveDeviation = Math.max(0, ...centered);
   const spread = Math.max(...strengths) - Math.min(...strengths);
-  const amplitude = CHOICE_SET_EV_SPREAD_MAX *
+  const requestedAmplitude = CHOICE_SET_EV_SPREAD_MAX *
     Math.tanh(spread / CHOICE_SET_EV_SPREAD_SCALE);
+
+  // 양의 편차가 있는 가장 유리한 선택지를 CHOICE_SET_EV_MAX 이하로 제한합니다.
+  // 평균은 0으로 중심화된 편차를 사용하므로 메뉴 평균 기대값은 변하지 않습니다.
+  const allowedAmplitude = maxPositiveDeviation > 1e-12
+    ? (CHOICE_SET_EV_MAX - TARGET_CHOICE_EV_PERCENT) *
+      maxDeviation / maxPositiveDeviation
+    : requestedAmplitude;
+  const amplitude = Math.min(requestedAmplitude, Math.max(0, allowedAmplitude));
 
   adjustable.forEach(({ index }, position) => {
     cloned[index].balanceTargetEV = maxDeviation > 1e-12

@@ -1,0 +1,32 @@
+name: Risk Game balance tests
+
+on:
+  pull_request:
+    paths:
+      - "script.js"
+      - "tests/**"
+      - ".github/workflows/balance-tests.yml"
+  push:
+    branches:
+      - main
+      - "balance/**"
+    paths:
+      - "script.js"
+      - "tests/**"
+      - ".github/workflows/balance-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  balance-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run balance audit
+        run: node --test tests/balance-audit.test.js
