@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "risk-game-cache-v111";
+const CACHE_NAME = "risk-game-cache-v112";
 
 const APP_FILES = [
   "./",
