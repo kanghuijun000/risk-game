@@ -235,7 +235,7 @@ test("손실 감소 보너스는 부분 손실에만 적용되고 턴당 기대�
           `${choice.id} exceeded the maximum 20% chance reduction`);
         const after = api.getMoneyAfterChoiceEffect(choice, stake);
         const penaltyAfter = api.getMoneyAfterPenalty(after, base.penaltyType);
-        const saved = (base.chance - boosted.chance) / 100 * (after - penaltyAfter);
+        const saved = (base.baseChance - boosted.chance) / 100 * (after - penaltyAfter);
         assert.ok(saved <= stake * 0.005 + 0.01,
           `${choice.id} exceeded the 0.5% per-turn benefit cap`);
       } else {
