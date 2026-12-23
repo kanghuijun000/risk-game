@@ -216,7 +216,11 @@ test("손실 감소 보너스는 부분 손실에만 적용되고 턴당 기대�
   const choices = [...api.SAFE_CHOICES, ...api.RISKY_CHOICES];
   for (const stake of [1000, 10000, 100000, 1000000]) {
     for (const raw of choices) {
-      const choice = api.scaleCashChoice(raw, stake);
+      const choice = {
+        ...api.scaleCashChoice(raw, stake),
+        // 메뉴 균형에서 허용하는 가장 유리한 목표 EV를 강제로 검사합니다.
+        balanceTargetEV: -0.005
+      };
       const base = api.getEffectivePenaltyDetails(choice, stake, stake, 0);
       const boosted = api.getEffectivePenaltyDetails(choice, stake, stake, 5);
       for (const count of [2, 3]) {
