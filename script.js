@@ -190,7 +190,7 @@ const SAFE_CHOICES = [
     id: "safeBonus5",
     effect: -6.1,
     title: "−6.1%",
-    penalty: "보너스: 다음 5턴 부분 손실 패널티 확률 20% 감소",
+    penalty: "보너스: 다음 5턴 부분 손실 패널티 확률 최대 20% 감소",
     penaltyChance: 0,
     penaltyType: "none",
     bonusType: "reduceLoss",
@@ -301,7 +301,7 @@ const RISKY_CHOICES = [
     id: "riskMinus15Bonus",
     effect: -6.1,
     title: "−6.1%",
-    penalty: "보너스: 다음 5턴 부분 손실 패널티 확률 20% 감소",
+    penalty: "보너스: 다음 5턴 부분 손실 패널티 확률 최대 20% 감소",
     penaltyChance: 0,
     penaltyType: "none",
     bonusType: "reduceLoss",
@@ -527,11 +527,26 @@ function applyChoiceSetBalance(choices, currentMoney = null, choiceCount = 2) {
   return cloned;
 }
 const LOSS_CHANCE_REDUCTION_FACTOR = 0.8;
+// 보너스의 턴당 기대이익을 현재 잔액의 0.5%로 제한합니다.
+const REDUCE_LOSS_MAX_EV_BENEFIT_PERCENT = 0.5;
+const REDUCE_LOSS_MAX_GROWTH_FACTOR =
+  1 + (REDUCE_LOSS_MAX_EV_BENEFIT_PERCENT + CHOICE_SET_EV_MAX) / 100;
 const REDUCE_LOSS_REFERENCE_EXPOSURE_BY_MODE = { 2: 0.0711, 3: 0.06628 };
 const SAFE_POSITIVE_REFERENCE_VALUE_BY_MODE = { 2: 0, 3: 0 };
 
 function getReduceLossReferenceExposure(choiceCount = 2) {
   return REDUCE_LOSS_REFERENCE_EXPOSURE_BY_MODE[choiceCount === 3 ? 3 : 2];
+}
+
+function getReduceLossFutureValue(addedTurns) {
+  const turns = Math.max(0, Math.floor(Number(addedTurns) || 0));
+  let growth = 1;
+  let total = 0;
+  for (let i = 0; i < turns; i++) {
+    total += REDUCE_LOSS_MAX_EV_BENEFIT_PERCENT * growth;
+    growth *= REDUCE_LOSS_MAX_GROWTH_FACTOR;
+  }
+  return total;
 }
 
 function getSafePositiveReferenceValue(choiceCount = 2) {
@@ -697,23 +712,22 @@ function prepareChoiceForGeneration(choice, reduceLossTurns = 0, choiceCount = 2
   if (!choice) return choice;
 
   let addedTurns = 0;
-  let futureValuePerTurn = 0;
+  let futureValue = 0;
   if (choice.bonusType === "reduceLoss") {
     addedTurns = getAddedReduceLossTurns(reduceLossTurns, choice.bonusTurns);
-    futureValuePerTurn = getReduceLossReferenceExposure(choiceCount) *
-      (1 - LOSS_CHANCE_REDUCTION_FACTOR) * 100;
+    futureValue = getReduceLossFutureValue(addedTurns);
   } else if (choice.bonusType === "safePositive") {
     addedTurns = getAddedSafePositiveTurns(safePositiveTurns, choice.bonusTurns);
-    futureValuePerTurn = getSafePositiveReferenceValue(choiceCount);
+    futureValue = addedTurns * getSafePositiveReferenceValue(choiceCount);
   } else {
     return choice;
   }
 
   if (addedTurns <= 0) return null;
 
-  // 추가되는 보너스 턴의 실측 기대값만큼만 비용에 반영해 기본 선택지와 같은 목표 EV를 유지합니다.
+  // 최대 기대이익과 복리 효과, 기본 하우스 엣지를 모두 선불 가격에 반영합니다.
   const cost = Math.round((
-    addedTurns * futureValuePerTurn +
+    futureValue +
     Math.abs(TARGET_CHOICE_EV_PERCENT)
   ) * 100) / 100;
   const costText = cost.toFixed(2).replace(/\.?0+$/, "");
@@ -723,6 +737,22 @@ function prepareChoiceForGeneration(choice, reduceLossTurns = 0, choiceCount = 2
     title: `−${costText}%`,
     bonusAddedTurns: addedTurns
   };
+}
+
+function getReduceLossAdjustedChance(choice, penaltyType, baseChance, currentMoney) {
+  const money = Number(currentMoney);
+  const referenceMoney = Number.isFinite(money) && money > 0 ? money : 10000;
+  const after = getMoneyAfterChoiceEffect(choice, referenceMoney);
+  const penaltyAfter = getMoneyAfterPenalty(after, penaltyType);
+  const lossAmount = Math.max(0, after - penaltyAfter);
+  const maximumReduction = 1 - LOSS_CHANCE_REDUCTION_FACTOR;
+  const fullBenefit = (baseChance / 100) * maximumReduction * lossAmount;
+  const benefitCap = referenceMoney * REDUCE_LOSS_MAX_EV_BENEFIT_PERCENT / 100;
+  const reductionFraction = fullBenefit > benefitCap && fullBenefit > 0
+    ? maximumReduction * benefitCap / fullBenefit
+    : maximumReduction;
+  const adjusted = Math.ceil(baseChance * (1 - reductionFraction) * 10000) / 10000;
+  return Math.max(0, Math.min(baseChance, adjusted));
 }
 
 function getEffectivePenaltyDetails(choice, currentMoney, startAmount = null, reduceLossTurns = 0, choiceCount = 2) {
@@ -746,16 +776,20 @@ function getEffectivePenaltyDetails(choice, currentMoney, startAmount = null, re
         );
   const reductionApplies =
     isReducibleLossPenalty(penaltyType) && Number(reduceLossTurns) > 0;
-  const chance = Math.max(0, Math.min(100, Math.round(
-    baseChance * (reductionApplies ? LOSS_CHANCE_REDUCTION_FACTOR : 1) * 10000
-  ) / 10000));
+  const chance = reductionApplies
+    ? getReduceLossAdjustedChance(choice, penaltyType, baseChance, currentMoney)
+    : Math.max(0, Math.min(100, Math.round(baseChance * 10000) / 10000));
+  const chanceReductionPercent = baseChance > 0
+    ? Math.max(0, (baseChance - chance) / baseChance * 100)
+    : 0;
 
   return {
     cashRisk,
     penaltyType,
     baseChance,
     chance,
-    reductionApplies
+    reductionApplies,
+    chanceReductionPercent
   };
 }
 
@@ -868,8 +902,7 @@ function estimateChoiceValue(choice, currentMoney = null, startAmount = null, re
       const addedTurns = Number.isFinite(storedAddedTurns)
         ? Math.max(0, storedAddedTurns)
         : getAddedReduceLossTurns(reduceLossTurns, choice.bonusTurns);
-      const futureValue = addedTurns * getReduceLossReferenceExposure(choiceCount) *
-        (1 - LOSS_CHANCE_REDUCTION_FACTOR) * 100;
+      const futureValue = getReduceLossFutureValue(addedTurns);
       return immediateValue + futureValue;
     }
     if (choice.bonusType === "safePositive") {
@@ -898,8 +931,7 @@ function estimateChoiceValue(choice, currentMoney = null, startAmount = null, re
 
   if (choice.bonusType === "reduceLoss") {
     const addedTurns = getAddedReduceLossTurns(reduceLossTurns, choice.bonusTurns);
-    value += addedTurns * getReduceLossReferenceExposure(choiceCount) *
-      (1 - LOSS_CHANCE_REDUCTION_FACTOR) * 100;
+    value += getReduceLossFutureValue(addedTurns);
   } else if (choice.bonusType === "safePositive") {
     const addedTurns = Number.isFinite(Number(choice.bonusAddedTurns))
       ? Math.max(0, Number(choice.bonusAddedTurns))
