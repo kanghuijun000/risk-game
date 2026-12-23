@@ -64,6 +64,8 @@ function loadBalanceEngine(seed = 0x5eed1234) {
       TARGET_CHOICE_EV_PERCENT,
       getForcedColorEquivalentCost,
       getReduceLossReferenceExposure,
+      getReduceLossFutureValue,
+      REDUCE_LOSS_MAX_EV_BENEFIT_PERCENT,
       prepareChoiceForGeneration,
       calculateBankPartialInterest,
       calculateBankAccrual,
@@ -209,7 +211,7 @@ test("보상 범위는 +0.1% 미세 보상부터 +900% 희귀 보상과 100배�
   assert.equal(ultra.effect, 9900);
 });
 
-test("손실 감소 보너스는 부분 손실에만 정확히 20% 적용된다", () => {
+test("손실 감소 보너스는 부분 손실에만 적용되고 턴당 기대이익을 0.5%로 제한한다", () => {
   const api = loadBalanceEngine(0x10293847);
   const choices = [...api.SAFE_CHOICES, ...api.RISKY_CHOICES];
   for (const stake of [1000, 10000, 100000, 1000000]) {
@@ -224,7 +226,14 @@ test("손실 감소 보너스는 부분 손실에만 정확히 20% 적용된다"
       }
       if (["loss10", "loss25", "loss50"].includes(base.penaltyType)) {
         assert.equal(boosted.reductionApplies, true, choice.id);
-        assert.ok(Math.abs(boosted.chance - base.chance * 0.8) <= 0.0001, choice.id);
+        assert.ok(boosted.chance <= base.chance, choice.id);
+        assert.ok(boosted.chance >= base.chance * 0.8 - 0.0001,
+          `${choice.id} exceeded the maximum 20% chance reduction`);
+        const after = api.getMoneyAfterChoiceEffect(choice, stake);
+        const penaltyAfter = api.getMoneyAfterPenalty(after, base.penaltyType);
+        const saved = (base.chance - boosted.chance) / 100 * (after - penaltyAfter);
+        assert.ok(saved <= stake * 0.005 + 0.01,
+          `${choice.id} exceeded the 0.5% per-turn benefit cap`);
       } else {
         assert.equal(boosted.chance, base.chance, `${choice.id} must not receive partial-loss reduction`);
         assert.equal(boosted.reductionApplies, false, choice.id);
@@ -268,19 +277,22 @@ test("강제 색상 패널티는 2개·3개 모드별 기회비용을 반영해 
   }
 });
 
-test("손실 감소 보너스 가격은 모드별 실측 기준과 기대값이 일치한다", () => {
+test("손실 감소 보너스 가격은 최대 미래이익과 복리 효과를 반영한다", () => {
   const api = loadBalanceEngine(0x27182818);
   const bonus = api.SAFE_CHOICES.find(choice => choice.id === "safeBonus5");
+  assert.equal(api.REDUCE_LOSS_MAX_EV_BENEFIT_PERCENT, 0.5);
   for (const count of [2, 3]) {
     const prepared = api.prepareChoiceForGeneration(bonus, 0, count, 0);
-    const expectedCost = count === 2 ? 7.16 : 6.68;
+    const expectedCost = Math.round((
+      api.getReduceLossFutureValue(5) + Math.abs(api.TARGET_CHOICE_EV_PERCENT)
+    ) * 100) / 100;
     assert.ok(Math.abs(prepared.effect + expectedCost) < 0.000001);
     const value = api.estimateChoiceValue(prepared, 10000, 10000, 0, count);
     const fallbackValue = api.estimateChoiceValue(prepared, null, null, 0, count);
     assert.ok(Math.abs(value - api.TARGET_CHOICE_EV_PERCENT) < 0.02);
     assert.ok(Number.isFinite(fallbackValue));
     assert.ok(Math.abs(fallbackValue - api.TARGET_CHOICE_EV_PERCENT) < 0.02);
-    assert.equal(api.getReduceLossReferenceExposure(count), count === 2 ? 0.0711 : 0.06628);
+    assert.ok(api.getReduceLossFutureValue(5) > 2.5);
   }
 });
 
